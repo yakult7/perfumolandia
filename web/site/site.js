@@ -42,6 +42,42 @@ const sky = () => `<div class="sky" style="background-image:${STARS}" aria-hidde
 
 const av = (c, l) => `<span class="m-av" style="--c:${c}">${l}</span>`;
 
+// rede de pessoas se conectando (hero): nós com avatares flutuando, ligados por linhas que pulsam
+const NODES = [
+  { x: 9, y: 30, c: '#5e5ce6', l: 'J' }, { x: 90, y: 25, c: '#ff375f', l: 'R' },
+  { x: 15, y: 66, c: '#30d158', l: 'S' }, { x: 86, y: 68, c: '#ff9f0a', l: 'L' },
+  { x: 47, y: 11, c: '#bf5af2', l: 'T' }, { x: 66, y: 52, c: '#0a84ff', l: 'M' },
+];
+const HUB = { x: 50, y: 46 };
+function constellation() {
+  const lines = NODES.map((n, i) => `<line x1="${HUB.x}" y1="${HUB.y}" x2="${n.x}" y2="${n.y}" style="--d:${(i * 0.5).toFixed(1)}s" />`).join('');
+  const dots = NODES.map((n, i) => `<span class="cn-dot" style="left:${n.x}%;top:${n.y}%;--c:${n.c};animation-delay:-${(i * 1.3).toFixed(1)}s">${av(n.c, n.l)}<i></i></span>`).join('');
+  return `<div class="constel" aria-hidden="true">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines}</svg>
+    ${dots}
+  </div>`;
+}
+
+// faixa de atividade que passa rolando (sensação de gente online junta)
+const ACTS = [
+  ['#30d158', '🎮', '<b>Rafa</b> entrou em Valorant'],
+  ['#0a84ff', '🔊', '<b>Ju</b> está na call'],
+  ['#bf5af2', '✨', '<b>Lia</b> reagiu 🔥'],
+  ['#ff9f0a', '📺', '<b>Sofia</b> compartilhou a tela em 4K'],
+  ['#ff375f', '💬', '<b>Theo</b> mandou um clipe'],
+  ['#5e5ce6', '👋', '<b>Bia</b> entrou no servidor'],
+  ['#30d1c8', '🎧', '<b>Léo</b> começou a ouvir música'],
+  ['#ff6a8a', '📹', '<b>Nina</b> ligou a câmera'],
+];
+const actPill = (a) => `<span class="act-pill">${av(a[0], a[1])}<span>${a[2]}</span></span>`;
+function ticker() {
+  const row = (list) => `<div class="act-row">${[...list, ...list].map(actPill).join('')}</div>`;
+  return `<section class="ticker" aria-hidden="true">
+    ${row(ACTS)}
+    ${row([...ACTS].reverse())}
+  </section>`;
+}
+
 // ---------- páginas ----------
 const nav = () => `
   <header class="nav-wrap">
@@ -71,9 +107,12 @@ const footer = () => `
 function home() {
   return `
   <section class="hero">
+    <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
     ${sky()}
     <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+    ${constellation()}
     <div class="hero-in">
+      <span class="hero-badge">✨ Feito pra sua turma</span>
       <h1>A resenha que<br>nunca acaba</h1>
       <p>A Perfumolandia é o lugar da sua turma: conversa, grupos, chamadas de voz e vídeo e tela compartilhada em até <b>4K</b>. Leve, bonita e feita para jogar junto.</p>
       <div class="hero-cta">
@@ -86,10 +125,14 @@ function home() {
       </div>
       <a class="hero-more" href="#/baixar">Ver todas as opções de download</a>
     </div>
-    <div class="hero-art">${mockWindow()}</div>
+    <div class="hero-art reveal">${mockWindow()}</div>
+    <div class="scroll-hint" aria-hidden="true"><span></span></div>
   </section>
 
+  ${ticker()}
+
   <main id="recursos" class="features">
+    <div class="feat-head reveal"><span class="kicker">Tudo num lugar só</span><h2>Feita para vocês ficarem juntos</h2></div>
     ${feature('Chamadas que não pesam no jogo',
       'Voz limpinha com supressão de ruído, câmera e tela compartilhada em até 4K 60 fps codificada pela placa de vídeo. O aperte-para-falar funciona mesmo com o jogo em primeiro plano.',
       mockCall(), false)}
@@ -113,7 +156,7 @@ function home() {
 }
 
 const feature = (title, text, art, flip) => `
-  <section class="feat${flip ? ' flip' : ''}">
+  <section class="feat reveal${flip ? ' flip' : ''}">
     <div class="feat-art">${art}</div>
     <div class="feat-text"><h2>${title}</h2><p>${text}</p></div>
   </section>`;
@@ -126,19 +169,31 @@ function mockWindow() {
       <b class="mw-title">Turma do fim de semana</b>
       <span class="mw-ch">${I.hash} geral</span><span class="mw-ch on">${I.hash} clipes</span>
       <span class="mw-sec">Voz</span><span class="mw-ch">${I.vol} Jogando</span>
-      <span class="mw-user">${av('#bf5af2', 'L')} Lia</span><span class="mw-user speak">${av('#0a84ff', 'T')} Theo</span>
+      <span class="mw-user">${av('#bf5af2', 'L')} Lia</span><span class="mw-user speak">${av('#0a84ff', 'T')} Theo<span class="wave"><i></i><i></i><i></i><i></i></span></span>
     </div>
     <div class="mw-chat">
       <div class="mw-top lg"># clipes</div>
-      <div class="mw-msg">${av('#ff375f', 'J')}<div><b style="color:#ff6482">Ju</b><p>olha esse clutch 🔥</p><div class="mw-img"></div></div></div>
-      <div class="mw-msg">${av('#30d158', 'R')}<div><b style="color:#5de07b">Rafa</b><p>bora de novo hoje às 21h?</p><span class="mw-react">👍 3</span></div></div>
+      <div class="mw-feed" id="live-feed">
+        <div class="mw-msg">${av('#ff375f', 'J')}<div><b style="color:#ff6482">Ju</b><p>olha esse clutch 🔥</p><div class="mw-img"></div></div></div>
+        <div class="mw-msg">${av('#30d158', 'R')}<div><b style="color:#5de07b">Rafa</b><p>bora de novo hoje às 21h?</p><span class="mw-react">👍 3</span></div></div>
+      </div>
       <div class="mw-comp lg">Conversar em #clipes</div>
     </div>
   </div>`;
 }
+// mensagens que entram sozinhas no chat do hero (loop), dando sensação de conversa ao vivo
+const CHAT_SCRIPT = [
+  { c: '#0a84ff', n: 'Theo', col: '#7cc0ff', t: 'coloca o som que eu entro' },
+  { c: '#bf5af2', n: 'Lia', col: '#d6a3ff', t: 'tô indo, só pegar o fone' },
+  { c: '#ff9f0a', n: 'Sofia', col: '#ffc470', t: 'compartilha a tela aí 👀' },
+  { c: '#30d158', n: 'Rafa', col: '#5de07b', t: 'bora de novo hoje às 21h?', r: '👍 3' },
+  { c: '#ff375f', n: 'Ju', col: '#ff6482', t: 'olha esse clutch 🔥', img: true },
+];
 function mockCall() {
   return `<div class="mock-call">
-    <div class="mc-screen"><span class="mc-live">AO VIVO</span><span class="mc-res">3840×2160 · 60 fps</span></div>
+    <div class="mc-screen"><span class="mc-live"><i></i>AO VIVO</span><span class="mc-res">3840×2160 · 60 fps</span>
+      <span class="mc-wave">${Array.from({ length: 11 }, (_, i) => `<i style="animation-delay:-${(i * 0.12).toFixed(2)}s"></i>`).join('')}</span>
+    </div>
     <div class="mc-people">${av('#0a84ff', 'T')}${av('#ff375f', 'J')}${av('#30d158', 'R')}</div>
     <div class="mc-ctl lg"><span>${I.mic}</span><span>${I.video}</span><span class="on">${I.screen}</span><span class="red">${I.hangup}</span></div>
   </div>`;
@@ -298,7 +353,10 @@ function invite(code) {
 
 // ---------- roteador ----------
 const root = document.getElementById('site');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let timers = [];
 function render() {
+  timers.forEach(clearTimeout); timers = [];
   const h = location.hash.replace(/^#/, '') || '/';
   const [path, anchor] = h.split('#');
   const inv = /^\/convite\/([A-Za-z0-9]{4,12})$/.exec(path);
@@ -310,7 +368,63 @@ function render() {
   root.querySelector('#copy-link')?.addEventListener('click', (e) => {
     navigator.clipboard?.writeText(new URL(APP, location.href).href).then(() => { e.target.textContent = 'Link copiado!'; });
   });
+  setupReveal();
+  if (path === '/' && !reduce) { liveChat(); heroParallax(); }
 }
+
+// aparece suave quando entra na tela
+function setupReveal() {
+  const els = root.querySelectorAll('.reveal');
+  if (reduce || !('IntersectionObserver' in window)) { els.forEach((e) => e.classList.add('in')); return; }
+  const io = new IntersectionObserver((ents) => {
+    ents.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
+  }, { threshold: 0.18, rootMargin: '0px 0px -8% 0px' });
+  els.forEach((e) => io.observe(e));
+}
+
+// chat do hero recebendo mensagens sozinho, em loop
+function liveChat() {
+  const feed = root.querySelector('#live-feed');
+  if (!feed) return;
+  let i = 0;
+  const msg = (m) => {
+    const el = document.createElement('div');
+    el.className = 'mw-msg in';
+    el.innerHTML = `${av(m.c, m.n[0])}<div><b style="color:${m.col}">${m.n}</b><p>${m.t}</p>${m.img ? '<div class="mw-img"></div>' : ''}${m.r ? `<span class="mw-react">${m.r}</span>` : ''}</div>`;
+    feed.appendChild(el);
+    while (feed.children.length > 4) feed.removeChild(feed.firstChild);
+  };
+  const typing = () => {
+    const el = document.createElement('div');
+    el.className = 'mw-typing'; el.innerHTML = '<i></i><i></i><i></i>';
+    feed.appendChild(el);
+    return el;
+  };
+  const tick = () => {
+    const t = typing();
+    timers.push(setTimeout(() => {
+      t.remove();
+      msg(CHAT_SCRIPT[i % CHAT_SCRIPT.length]); i++;
+      timers.push(setTimeout(tick, 2200 + Math.random() * 1200));
+    }, 1100));
+  };
+  timers.push(setTimeout(tick, 1600));
+}
+
+// leve inclinação do mockup conforme o mouse (parallax)
+function heroParallax() {
+  const art = root.querySelector('.hero-art');
+  const hero = root.querySelector('.hero');
+  if (!art || !hero) return;
+  hero.addEventListener('pointermove', (e) => {
+    const r = hero.getBoundingClientRect();
+    const dx = (e.clientX - r.left) / r.width - 0.5;
+    const dy = (e.clientY - r.top) / r.height - 0.5;
+    art.style.transform = `translateY(28px) perspective(1400px) rotateY(${dx * 5}deg) rotateX(${-dy * 4}deg)`;
+  });
+  hero.addEventListener('pointerleave', () => { art.style.transform = ''; });
+}
+
 addEventListener('hashchange', render);
 render();
 
