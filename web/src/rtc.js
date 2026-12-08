@@ -4,7 +4,8 @@ import { S, set, setUI, setSettings } from './store.js';
 import * as api from './api.js';
 import { startSysAudio } from './sysaudio.js';
 import { sounds, audioCtx } from './sounds.js';
-import { toast, cancelOutgoing, closeCallLog } from './actions.js';
+import { toast, cancelOutgoing, closeCallLog, dmPartner, groupName } from './actions.js';
+import { callKeep } from './native.js';
 import { TURN } from './config.js';
 
 export const QUALITY = {
@@ -562,6 +563,8 @@ export async function join(roomId) {
   clearInterval(healTimer);
   healTimer = setInterval(heal, 2000);
   sounds.join();
+  // Android: mantém a chamada viva fora do app e com a tela apagada (notificação "Em chamada")
+  callKeep.start(roomTitle(roomId), () => leave());
   onVoiceUpdate(roomId, S.voice[roomId] || []);
 }
 
@@ -660,9 +663,17 @@ export async function leave(silent = false) {
   clearInterval(levelTimer); levelTimer = null;
   set((s) => { s.call = null; s.speaking = {}; s.ui = { ...s.ui, theater: null, callExpanded: false, callCollapsed: false }; });
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  callKeep.stop();
   api.setVoicePresence(null, null); // não espera: sair da chamada é imediato
   await api.leaveRoomChannel();
   if (!silent) sounds.leave();
+}
+
+function roomTitle(roomId) {
+  if (S.dms[roomId]) return dmPartner(S.dms[roomId]).displayName;
+  if (S.groups[roomId]) return groupName(S.groups[roomId]);
+  for (const sv of Object.values(S.servers)) { const c = sv.channels.find((x) => x.id === roomId); if (c) return `${c.name} · ${sv.name}`; }
+  return 'Chamada';
 }
 
 function stopLocal(kind) {

@@ -17,3 +17,20 @@ export const nativeScreen = {
 };
 export const isNativeApp = !!Cap?.isNativePlatform?.();
 export const nativePlatform = Cap?.getPlatform?.() || 'web';
+
+// Android: serviço da chamada (mantém microfone e áudio vivos fora do app e com a tela apagada)
+const callPlugin = Cap?.isNativePlatform?.() ? Cap.Plugins?.CallKeep : null;
+let hangupSub = null;
+export const callKeep = {
+  async start(title, onHangup) {
+    if (!callPlugin) return;
+    try {
+      hangupSub ||= await callPlugin.addListener('hangup', () => onHangup?.());
+      await callPlugin.start({ title });
+    } catch (e) { console.warn('serviço da chamada', e); }
+  },
+  async stop() {
+    if (!callPlugin) return;
+    try { await callPlugin.stop(); } catch {}
+  },
+};
