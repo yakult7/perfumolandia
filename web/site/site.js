@@ -5,6 +5,7 @@ import { DOWNLOAD_BASE } from '../src/config.js';
 
 const WIN_URL = DOWNLOAD_BASE + 'Perfumolandia-Setup.exe';
 const APK_URL = DOWNLOAD_BASE + 'Perfumolandia.apk';
+const IPA_URL = DOWNLOAD_BASE + 'Perfumolandia.ipa';
 const APP = './app/';
 
 const ua = navigator.userAgent;
@@ -191,7 +192,7 @@ function downloads() {
       <p class="lead">Escolha o seu aparelho.</p>
       <div class="dl-grid">
         ${card('pc', I.windows, 'Windows', 'Instalador para Windows 10 e 11. Atualiza sozinho.', '#/baixar/pc')}
-        ${card('ios', I.apple, 'iPhone', 'Instale pelo Safari em menos de 1 minuto.', '#/baixar/ios')}
+        ${card('ios', I.apple, 'iPhone', 'Pelo Safari em 1 minuto, ou o app completo (.ipa).', '#/baixar/ios')}
         ${card('android', I.android, 'Android', 'App para Android (APK) ou direto pelo Chrome.', '#/baixar/android')}
       </div>
       <a class="alt-link" href="${APP}">${I.globe} Prefere sem instalar? Abra no navegador</a>
@@ -240,6 +241,17 @@ function ios() {
         <li><span class="n">4</span><div><b>Toque em "Adicionar"</b><p>O ícone da Perfumolandia aparece na Tela de Início. Abra sempre por ele.</p>
           <div class="ill home"><span class="app"><img src="${logo}" alt=""></span><small>Perfumolandia</small></div></div></li>
       </ol>
+
+      <div class="divider"><span>ou o app completo</span></div>
+      <h2>App completo (.ipa)</h2>
+      <p class="lead">Precisa de um computador. Mantém a chamada tocando com o app fora da tela e o microfone não é cortado ao sair do app ou apagar a tela.</p>
+      <a class="btn white lgb" href="${IPA_URL}"><span class="ic">${I.apple}</span>Baixar o .ipa</a>
+      <ol class="steps lg">
+        <li><span class="n">1</span><div><b>No computador, instale o Sideloadly</b><p>Baixe em <b>sideloadly.io</b>. No Windows, instale também o iTunes, para o PC reconhecer o iPhone.</p></div></li>
+        <li><span class="n">2</span><div><b>Ligue o iPhone no PC e abra o Sideloadly</b><p>Arraste o arquivo <b>Perfumolandia.ipa</b> para dentro dele e coloque o seu Apple ID. Toque em Start.</p></div></li>
+        <li><span class="n">3</span><div><b>Confie no app</b><p>No iPhone: <b>Ajustes → Geral → VPN e Gerenciamento de Dispositivos</b>, toque no seu Apple ID e em <b>Confiar</b>.</p></div></li>
+      </ol>
+      <div class="note lg warn">Com Apple ID grátis, o app para de abrir depois de <b>7 dias</b> (é só reinstalar) e não toca com o app totalmente fechado. Tocar com o app fechado e compartilhar a tela do iPhone só com a conta Apple paga.</div>
     </div>
   </section>`;
 }
