@@ -205,25 +205,25 @@ export async function start() {
 async function loadAll(uid) {
   await loadBlocks(uid);
   await loadShop(uid);
-  const [profiles, relations, servers, members, channels, dms, last, groups, gmembers, roles, mroles] = await Promise.all([
+  const [profiles, relations, servers, members, channels, dms, last, groups, gmembers] = await Promise.all([
     sb.from('profiles').select('*'),
     sb.from('relations').select('*'),
     sb.from('servers').select('*'),
-    sb.from('server_members').select('server_id,user_id,nickname'),
+    sb.from('server_members').select('server_id,user_id'),
     sb.from('channels').select('*'),
     sb.from('dms').select('*'),
     sb.rpc('last_messages'),
     sb.from('groups').select('*'),
     sb.from('group_members').select('group_id,user_id'),
-    sb.from('roles').select('*'),
-    sb.from('member_roles').select('*'),
   ].map((p) => p.then(must)));
+  // cargos/apelidos: tolerante (se o SQL ainda não rodou, o app funciona sem cargos)
+  const [memNick, roles, mroles] = await loadServerExtras();
   const users = Object.fromEntries(profiles.map((p) => [p.id, hide(mapUser(p))]));
   const svs = {};
   for (const s of servers) {
     const sm = members.filter((m) => m.server_id === s.id);
     svs[s.id] = mapServer(s, sm.map((m) => m.user_id), channels.filter((c) => c.server_id === s.id),
-      roles.filter((r) => r.server_id === s.id), mroles.filter((m) => m.server_id === s.id), sm);
+      roles.filter((r) => r.server_id === s.id), mroles.filter((m) => m.server_id === s.id), memNick.filter((m) => m.server_id === s.id));
   }
   set((s) => {
     s.uid = uid;
@@ -287,20 +287,28 @@ export async function setBlocked(uid, on) {
   if (r.error && !/duplicate/i.test(r.error.message)) console.warn('bloqueio', r.error.message);
 }
 
+// busca tolerante de cargos/apelidos: se a tabela/coluna ainda não existe, devolve vazio (não quebra o app)
+async function loadServerExtras(id) {
+  const q = (b) => b.then((r) => (r.error ? [] : r.data || []));
+  const nick = sb.from('server_members').select('server_id,user_id,nickname');
+  const roles = sb.from('roles').select('*');
+  const mroles = sb.from('member_roles').select('*');
+  return Promise.all([q(id ? nick.eq('server_id', id) : nick), q(id ? roles.eq('server_id', id) : roles), q(id ? mroles.eq('server_id', id) : mroles)]);
+}
+
 async function refreshServer(id) {
-  const [srv, members, channels, roles, mroles] = await Promise.all([
+  const [srv, members, channels] = await Promise.all([
     sb.from('servers').select('*').eq('id', id).maybeSingle(),
-    sb.from('server_members').select('server_id,user_id,nickname').eq('server_id', id),
+    sb.from('server_members').select('server_id,user_id').eq('server_id', id),
     sb.from('channels').select('*').eq('server_id', id),
-    sb.from('roles').select('*').eq('server_id', id),
-    sb.from('member_roles').select('*').eq('server_id', id),
   ]);
   if (!srv.data) {
     set((s) => { const n = { ...s.servers }; delete n[id]; s.servers = n; });
     if (S.view.serverId === id) go(null);
     return;
   }
-  set((s) => { s.servers = { ...s.servers, [id]: mapServer(srv.data, (members.data || []).map((m) => m.user_id), channels.data || [], roles.data || [], mroles.data || [], members.data || []) }; });
+  const [memNick, roles, mroles] = await loadServerExtras(id);
+  set((s) => { s.servers = { ...s.servers, [id]: mapServer(srv.data, (members.data || []).map((m) => m.user_id), channels.data || [], roles, mroles, memNick) }; });
 }
 
 export async function refreshGroup(id) {

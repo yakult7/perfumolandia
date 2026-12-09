@@ -657,6 +657,7 @@ export async function leave(silent = false) {
   for (const p of peers.values()) p.close();
   peers.clear();
   early.clear();
+  for (const t of watchRetry.values()) clearTimeout(t); watchRetry.clear();
   lastCount = 0;
   stopLocal('mic'); stopLocal('cam'); local.sysAudio?.stop(); local.sysAudio = null; stopLocal('screen'); stopMusic(true);
   for (const k of [...levels.keys()]) unwatchLevel(k);
@@ -754,16 +755,21 @@ function tuneGroup() {
 function onWatch({ from, watch, q }) {
   const p = peers.get(from);
   if (!p) { pendingWatch.set(from, watch); return; }
-  if (q) { p.screenHint = q; p.applyScreenHint(); }
-  if (p.wantsScreen === watch) return; // só a dica de qualidade mudou
+  if (q) p.screenHint = q;
+  const changed = p.wantsScreen !== watch;
   p.wantsScreen = watch;
-  if (local.screen || local.native) { if (watch) sounds.viewerJoin(); else sounds.viewerLeave(); setTimeout(publish, 0); }
+  if ((local.screen || local.native) && changed) { if (watch) sounds.viewerJoin(); else sounds.viewerLeave(); setTimeout(publish, 0); }
   if (local.native) {
-    if (watch) nativeOffer(from); else local.native.plugin.closePeer({ peerId: from }).catch(() => {});
+    // o pedido pode chegar mais de uma vez (reenvio): só oferece de novo se ainda não ofereceu
+    if (watch) { if (changed || !p.nativeOffered) { p.nativeOffered = true; nativeOffer(from); } }
+    else { p.nativeOffered = false; local.native.plugin.closePeer({ peerId: from }).catch(() => {}); }
     return;
   }
   if (!local.screen) return;
-  if (watch) { p.send('screen', local.screen); p.applyScreenHint(); } else p.unsend('screen');
+  // idempotente: manda a tela se o pedido é "assistir" e ainda não estou mandando para essa pessoa
+  // (antes um estado antigo fazia sair daqui sem reenviar, e quem pedia nunca recebia)
+  if (watch) { if (!p.tx.screen) p.send('screen', local.screen); p.applyScreenHint(); }
+  else if (p.tx.screen) p.unsend('screen');
 }
 
 // ---------- controles ----------
@@ -910,12 +916,25 @@ const viewHint = () => ({ h: Math.round((window.screen?.height || 1080) * (windo
 document.addEventListener('visibilitychange', () => {
   for (const [sid, on] of Object.entries(S.call?.watching || {})) if (on) api.sendWatch(sid, true, viewHint());
 });
+const watchRetry = new Map(); // sid -> timer: reinsiste no pedido de assistir até a tela chegar
+function stopWatchRetry(sid) { clearTimeout(watchRetry.get(sid)); watchRetry.delete(sid); }
 export function watch(sid, on) {
   if (!S.call) return;
   patchCall({ watching: { ...S.call.watching, [sid]: on }, focus: on ? { sid, kind: 'screen' } : S.call.focus?.sid === sid ? null : S.call.focus });
-  if (!on) peers.get(sid)?.closeNativeRx();
-  api.sendWatch(sid, on, on ? viewHint() : null);
-  if (on) sounds.viewerJoin();
+  stopWatchRetry(sid);
+  if (!on) { peers.get(sid)?.closeNativeRx(); api.sendWatch(sid, false); applyVolumes(); return; }
+  sounds.viewerJoin();
+  // o pedido vai por broadcast (sem confirmação): se cair, a tela nunca vem. Então reinsiste até chegar.
+  let tries = 0;
+  const ask = () => {
+    if (S.call?.watching?.[sid] !== true) return stopWatchRetry(sid);
+    api.sendWatch(sid, true, viewHint());
+    const p = peers.get(sid);
+    const got = (p?.getStream('screen') || p?.nativeRx?.stream)?.getVideoTracks?.().some((t) => t.readyState === 'live');
+    if (got || tries++ >= 6) return stopWatchRetry(sid);
+    watchRetry.set(sid, setTimeout(ask, 2200));
+  };
+  ask();
   applyVolumes();
 }
 export const setFocus = (focus) => patchCall({ focus });
