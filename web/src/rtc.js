@@ -622,15 +622,17 @@ function heal() {
   }
 }
 
-/** conectado mas o som do outro não chega (ele tem microfone): a conexão ficou capenga, refaz */
+/** conectado mas o som do outro NUNCA chegou (ele tem microfone): a conexão ficou capenga, refaz.
+ *  Só age quando nenhum byte de áudio chegou — silêncio normal (a pessoa calada, com DTX) não gera
+ *  bytes e NÃO pode derrubar a conexão (isso causava reconexão toda hora e dropava a tela). */
 async function checkMedia(sid, p, now) {
   const hasMic = Object.values(p.state?.streams || {}).includes('mic');
-  if (!hasMic || now - p.born < 10000) { p.silentSince = 0; return; }
+  if (!hasMic || now - p.born < 14000) { p.silentSince = 0; return; }
   let bytes = 0;
   try { (await p.pc.getStats()).forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'audio') bytes += r.bytesReceived || 0; }); } catch { return; }
-  if (bytes > (p.lastBytes || 0)) { p.lastBytes = bytes; p.silentSince = 0; return; }
+  if (bytes > 0) { p.silentSince = 0; return; } // já veio áudio alguma vez: nunca mais reseta por isso
   if (!p.silentSince) { p.silentSince = now; return; }
-  if (now - p.silentSince < 8000 || peers.get(sid) !== p) return;
+  if (now - p.silentSince < 10000 || peers.get(sid) !== p) return;
   p.silentSince = 0;
   if (p.initiator) resetPeer(sid);
   else { p.born = now; api.sendSignal(sid, { hello: true, nomedia: true, pid: p.pid }); }
