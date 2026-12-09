@@ -8,6 +8,7 @@ import { openMenu, openModal, openDM, callDM, run, toast, go, sendMessage } from
 import { inviteLink, SITE_URL } from '../config.js';
 import { requestControl } from '../remote.js';
 import { openProfile } from './popover.js';
+import * as perms from '../perms.js';
 
 const I = (n) => html`<${Icon} n=${n} s=${16} />`;
 const copy = (t, what) => navigator.clipboard?.writeText(t).then(() => toast(`${what} copiado.`));
@@ -19,10 +20,11 @@ export const isMuted = (uid) => !!S.settings.mutedUsers?.[uid];
 /** nome mostrado: apelido que você deu, senão o nome da pessoa */
 export const nameOf = (uid, fallback) => S.settings.nicknames?.[uid] || S.users[uid]?.displayName || fallback || 'Alguém';
 
-export function userMenu(e, uid, { dmId, anchor = false } = {}) {
+export function userMenu(e, uid, { dmId, serverId, anchor = false } = {}) {
   const u = S.users[uid];
   if (!u) return;
   const me = uid === S.uid;
+  const sv = serverId ? S.servers[serverId] : null;
   const rel = Object.values(S.relations).find((r) => (r.from === uid && r.to === S.uid) || (r.to === uid && r.from === S.uid));
   const friend = rel?.status === 'accepted';
   const pending = rel && !friend;
@@ -72,6 +74,30 @@ export function userMenu(e, uid, { dmId, anchor = false } = {}) {
     { label: 'Copiar ID do usuário', icon: I('id'), onClick: () => copy(uid, 'ID') },
   );
   if (dmId) items.push({ label: 'Copiar ID do canal', icon: I('id'), onClick: () => copy(dmId, 'ID do canal') });
+
+  // ações de servidor (quando o menu abre dentro de um servidor e você tem permissão)
+  if (sv) {
+    const nick = perms.serverNick(sv, uid);
+    const canNick = me ? perms.can(sv, perms.PERM.CHANGE_NICKNAME) : (perms.can(sv, perms.PERM.MANAGE_NICKNAMES) && perms.outranks(sv, uid));
+    const canRoles = perms.can(sv, perms.PERM.MANAGE_ROLES) && (me ? false : perms.outranks(sv, uid) || sv.ownerId === S.uid);
+    const srv = [];
+    if (canNick) srv.push({ label: nick ? 'Mudar apelido no servidor' : 'Definir apelido no servidor', icon: I('tag'), onClick: () => openModal('prompt', {
+      title: `Apelido em ${sv.name}`, label: 'Apelido no servidor (todos veem)', value: nick || '', max: 32, placeholder: u.displayName,
+      onSave: (v) => run(api.setServerNick(sv.id, uid, v.trim()), 'Apelido salvo.') }) });
+    if (canRoles) {
+      const assignable = perms.rolesOf(sv).filter((r) => !r.is_default && (sv.ownerId === S.uid || r.position < perms.topRole(sv, S.uid)));
+      for (const r of assignable) {
+        const has = perms.memberRoleIds(sv, uid).includes(r.id);
+        srv.push({ label: r.name, icon: has ? I('check') : I('tag'), onClick: () => run(api.setMemberRole(sv.id, uid, r.id, !has)) });
+      }
+    }
+    if (!me && perms.outranks(sv, uid)) {
+      if (perms.can(sv, perms.PERM.KICK)) srv.push({ label: 'Expulsar do servidor', danger: true, icon: I('logout'), onClick: () => openModal('confirm', { title: 'Expulsar', text: `Expulsar ${u.displayName} de ${sv.name}?`, cta: 'Expulsar', action: () => run(api.kickMember(sv.id, uid), 'Expulso.') }) });
+      if (perms.can(sv, perms.PERM.BAN)) srv.push({ label: 'Banir do servidor', danger: true, icon: I('lock'), onClick: () => openModal('prompt', { title: `Banir ${u.displayName}`, label: 'Motivo (opcional)', max: 200, onSave: (reason) => run(api.banMember(sv.id, uid, reason), 'Banido.') }) });
+    }
+    if (perms.can(sv, perms.PERM.MANAGE_ROLES) || perms.can(sv, perms.PERM.MANAGE_SERVER)) srv.push({ label: 'Configurações do servidor', icon: I('settings'), onClick: () => openModal('serverSettings', { id: sv.id, tab: 'members' }) });
+    if (srv.length) { items.push({ sep: true }, { header: 'No servidor' }, ...srv); }
+  }
   openMenu(e, items, { anchor });
 }
 

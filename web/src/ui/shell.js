@@ -18,6 +18,7 @@ import { ProfilePopover, ProfilePanel } from './popover.js';
 import { ShopPage } from './shop.js';
 import { userMenu } from './usermenu.js';
 import { plateOf } from '../nameplates.js';
+import * as perms from '../perms.js';
 import { MePage } from './settings.js';
 import logo from '../logo.png';
 
@@ -63,7 +64,7 @@ function DesktopShell() {
       <main class="main panel surface">
         ${stage ? html`<${CallStage} />` : view.channelId ? html`<${Chat} key=${view.channelId} cid=${view.channelId} />` : view.homeTab === 'shop' && !view.serverId ? html`<${ShopPage} />` : html`<${Friends} />`}
       </main>
-      ${!stage && showMembers && isServerText ? html`<${Members} ids=${S.servers[view.serverId]?.members || []} ownerId=${S.servers[view.serverId]?.ownerId} />` : null}
+      ${!stage && showMembers && isServerText ? html`<${Members} sid=${view.serverId} ids=${S.servers[view.serverId]?.members || []} ownerId=${S.servers[view.serverId]?.ownerId} />` : null}
       ${!stage && showMembers && groupId ? html`<${Members} ids=${S.groups[groupId].members} ownerId=${S.groups[groupId].ownerId} />` : null}
       ${!stage && dmOther && dmProfile ? html`<aside class="dm-profile"><${ProfilePanel} uid=${dmOther} /></aside>` : null}
     </div>`;
@@ -253,19 +254,38 @@ function VoiceDock() {
     </div>`;
 }
 
-function Members({ ids, ownerId }) {
-  const rows = useS((s) => ids.map((uid) => ({ uid, st: statusOf(s, uid), name: s.users[uid]?.displayName || '' })));
-  const on = rows.filter((r) => r.st !== 'offline').sort((a, b) => a.name.localeCompare(b.name));
-  const off = rows.filter((r) => r.st === 'offline').sort((a, b) => a.name.localeCompare(b.name));
-  const Row = (r) => html`
-    <button key=${r.uid} class=${cx('member', r.st === 'offline' && 'dim', plateOf(S.users[r.uid]) && 'np ' + plateOf(S.users[r.uid]))} onClick=${(e) => openProfile(r.uid, e)} onContextMenu=${(e) => userMenu(e, r.uid)}>
+function Members({ sid, ids, ownerId }) {
+  const sv = useS((s) => (sid ? s.servers[sid] : null));
+  const rows = useS((s) => ids.map((uid) => ({ uid, st: statusOf(s, uid), name: perms.serverNick(sv, uid) || s.users[uid]?.displayName || '' })));
+  const Row = (r) => {
+    const color = sv ? perms.colorOf(sv, r.uid) : null;
+    return html`
+    <button key=${r.uid} class=${cx('member', r.st === 'offline' && 'dim', plateOf(S.users[r.uid]) && 'np ' + plateOf(S.users[r.uid]))} onClick=${(e) => openProfile(r.uid, e)} onContextMenu=${(e) => userMenu(e, r.uid, { serverId: sid })}>
       <${Avatar} id=${r.uid} size=${30} status />
-      <span class="mem-name"><span>${r.name}${ownerId === r.uid ? html` <${Icon} n="crown" s=${13} class="crown" />` : null}</span><small><${Activity} id=${r.uid} fallback=${null} /></small></span>
+      <span class="mem-name"><span style=${color ? `color:${color}` : ''}>${r.name}${ownerId === r.uid ? html` <${Icon} n="crown" s=${13} class="crown" />` : null}</span><small><${Activity} id=${r.uid} fallback=${null} /></small></span>
     </button>`;
+  };
+  const online = rows.filter((r) => r.st !== 'offline');
+  const off = rows.filter((r) => r.st === 'offline').sort((a, b) => a.name.localeCompare(b.name));
+  // agrupa os online pelos cargos "mostrar separado" (do mais alto ao mais baixo), como no Discord
+  const groups = [];
+  if (sv) {
+    const hoisted = perms.rolesOf(sv).filter((r) => r.hoist);
+    const used = new Set();
+    for (const role of hoisted) {
+      const mem = online.filter((r) => !used.has(r.uid) && perms.hoistRole(sv, r.uid)?.id === role.id).sort((a, b) => a.name.localeCompare(b.name));
+      mem.forEach((m) => used.add(m.uid));
+      if (mem.length) groups.push([role.name, mem]);
+    }
+    const rest = online.filter((r) => !used.has(r.uid)).sort((a, b) => a.name.localeCompare(b.name));
+    if (rest.length) groups.push(['Online', rest]);
+  } else {
+    groups.push(['Online', online.sort((a, b) => a.name.localeCompare(b.name))]);
+  }
   return html`
     <aside class="members panel material">
       <div class="side-scroll">
-        <div class="mem-head">Online — ${on.length}</div>${on.map(Row)}
+        ${groups.map(([title, mem]) => html`<div class="mem-head">${title} — ${mem.length}</div>${mem.map(Row)}`)}
         ${off.length ? html`<div class="mem-head">Offline — ${off.length}</div>${off.map(Row)}` : null}
       </div>
     </aside>`;

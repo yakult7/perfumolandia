@@ -679,3 +679,277 @@ create policy "shop write" on public.shop_items for all to authenticated
 do $$ begin
   alter publication supabase_realtime add table public.shop_items;
 exception when duplicate_object then null; end $$;
+
+-- ========================= CARGOS E PERMISSÕES (estilo Discord) =========================
+-- Permissões em bitmask (bigint). ADMIN = tudo. O dono do servidor sempre tem tudo.
+--   1 admin · 2 gerenciar servidor · 4 gerenciar cargos · 8 gerenciar canais
+--   16 expulsar · 32 banir · 64 gerenciar mensagens · 128 gerenciar apelidos
+--   256 mudar o próprio apelido · 512 marcar @everyone
+alter table public.server_members add column if not exists nickname text;
+
+create table if not exists public.roles (
+  id uuid primary key default gen_random_uuid(),
+  server_id uuid not null references public.servers on delete cascade,
+  name text not null check (char_length(name) between 1 and 40),
+  color text,                               -- #rrggbb ou null (sem cor)
+  perms bigint not null default 0,
+  position int not null default 1,          -- maior = mais alto (hierarquia). @everyone = 0
+  hoist boolean not null default false,     -- mostra o cargo separado na lista de membros
+  mentionable boolean not null default false,
+  is_default boolean not null default false,-- o cargo @everyone (base de todo mundo)
+  created_at timestamptz not null default now()
+);
+create index if not exists roles_server on public.roles (server_id);
+create unique index if not exists roles_one_default on public.roles (server_id) where is_default;
+
+create table if not exists public.member_roles (
+  server_id uuid not null references public.servers on delete cascade,
+  user_id uuid not null references public.profiles on delete cascade,
+  role_id uuid not null references public.roles on delete cascade,
+  primary key (server_id, user_id, role_id)
+);
+create index if not exists member_roles_server on public.member_roles (server_id);
+
+create table if not exists public.server_bans (
+  server_id uuid not null references public.servers on delete cascade,
+  user_id uuid not null references public.profiles on delete cascade,
+  by_id uuid references public.profiles on delete set null,
+  reason text,
+  created_at timestamptz not null default now(),
+  primary key (server_id, user_id)
+);
+
+alter table public.roles enable row level security;
+alter table public.member_roles enable row level security;
+alter table public.server_bans enable row level security;
+
+-- permissões do usuário atual no servidor (dono = todas; ADMIN = todas)
+create or replace function public.server_perms(sid uuid) returns bigint
+language sql security definer set search_path = public stable as $$
+  select case
+    when exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid()) then 9223372036854775807
+    else coalesce((
+      select bit_or(r.perms) from roles r
+      where r.server_id = sid and (r.is_default or r.id in (
+        select mr.role_id from member_roles mr where mr.server_id = sid and mr.user_id = auth.uid()))
+    ), 0)
+  end;
+$$;
+grant execute on function public.server_perms(uuid) to authenticated;
+
+-- tem a permissão flag? (ADMIN cobre tudo)
+create or replace function public.has_perm(sid uuid, flag bigint) returns boolean
+language sql security definer set search_path = public stable as $$
+  select (server_perms(sid) & (flag | 1)) <> 0 and (
+    exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid())
+    or (server_perms(sid) & flag) <> 0 or (server_perms(sid) & 1) <> 0);
+$$;
+grant execute on function public.has_perm(uuid, bigint) to authenticated;
+
+-- posição do cargo mais alto de um usuário (dono = infinito, pra ficar acima de todos)
+create or replace function public.top_role(sid uuid, uid uuid) returns int
+language sql security definer set search_path = public stable as $$
+  select case
+    when exists (select 1 from servers s where s.id = sid and s.owner_id = uid) then 2147483647
+    else coalesce((select max(r.position) from roles r
+      join member_roles mr on mr.role_id = r.id
+      where mr.server_id = sid and mr.user_id = uid), 0)
+  end;
+$$;
+grant execute on function public.top_role(uuid, uuid) to authenticated;
+
+-- leitura: membros do servidor veem cargos, quem tem cada cargo e os banidos
+drop policy if exists "roles read" on public.roles;
+create policy "roles read" on public.roles for select to authenticated using (is_server_member(server_id));
+drop policy if exists "member_roles read" on public.member_roles;
+create policy "member_roles read" on public.member_roles for select to authenticated using (is_server_member(server_id));
+drop policy if exists "bans read" on public.server_bans;
+create policy "bans read" on public.server_bans for select to authenticated using (has_perm(server_id, 32));
+-- escrita só pelas funções abaixo (security definer); sem policy de insert/update/delete direto
+
+-- ao criar servidor: cria o cargo @everyone
+create or replace function public.on_server_created() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into server_members (server_id, user_id) values (new.id, new.owner_id) on conflict do nothing;
+  insert into roles (server_id, name, perms, position, is_default) values (new.id, '@everyone', 256, 0, true);
+  insert into channels (server_id, name, type, position) values
+    (new.id, 'geral', 'text', 0),
+    (new.id, 'clipes-e-prints', 'text', 1),
+    (new.id, 'Resenha', 'voice', 2),
+    (new.id, 'Jogando', 'voice', 3);
+  return new;
+end $$;
+
+-- garante o @everyone em servidores que já existiam antes dos cargos
+insert into public.roles (server_id, name, perms, position, is_default)
+select s.id, '@everyone', 256, 0, true from public.servers s
+where not exists (select 1 from public.roles r where r.server_id = s.id and r.is_default);
+
+-- entrar no servidor: barra quem está banido
+create or replace function public.join_server(code text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare sid uuid;
+begin
+  if not exists (select 1 from profiles where id = auth.uid()) then raise exception 'Perfil não encontrado.'; end if;
+  select id into sid from servers where invite = upper(trim(regexp_replace(code, '^.*/', '')));
+  if sid is null then raise exception 'Convite inválido ou expirado.'; end if;
+  if exists (select 1 from server_bans where server_id = sid and user_id = auth.uid()) then raise exception 'Você foi banido deste servidor.'; end if;
+  insert into server_members (server_id, user_id) values (sid, auth.uid()) on conflict do nothing;
+  return sid;
+end $$;
+grant execute on function public.join_server(text) to authenticated;
+
+-- ---------- gerenciar cargos (precisa de "gerenciar cargos"; respeita a hierarquia) ----------
+create or replace function public.create_role(sid uuid, p_name text, p_color text, p_perms bigint, p_hoist bool, p_mentionable bool) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare rid uuid; mytop int; newpos int;
+begin
+  if not has_perm(sid, 4) then raise exception 'Sem permissão para gerenciar cargos.'; end if;
+  mytop := top_role(sid, auth.uid());
+  -- não dá pra criar um cargo com permissões que você não tem (a não ser que seja dono/admin)
+  if not (server_perms(sid) & 1) <> 0 and not exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid())
+     and (p_perms & ~server_perms(sid)) <> 0 then raise exception 'Você não pode dar permissões que não tem.'; end if;
+  select coalesce(max(position), 0) + 1 into newpos from roles where server_id = sid and not is_default;
+  if newpos >= mytop then newpos := greatest(1, mytop - 1); end if;
+  insert into roles (server_id, name, color, perms, position, hoist, mentionable)
+    values (sid, left(p_name, 40), p_color, coalesce(p_perms, 0), newpos, coalesce(p_hoist, false), coalesce(p_mentionable, false))
+    returning id into rid;
+  return rid;
+end $$;
+grant execute on function public.create_role(uuid, text, text, bigint, bool, bool) to authenticated;
+
+create or replace function public.update_role(rid uuid, p_name text, p_color text, p_perms bigint, p_hoist bool, p_mentionable bool) returns void
+language plpgsql security definer set search_path = public as $$
+declare r roles; mytop int; owner boolean;
+begin
+  select * into r from roles where id = rid;
+  if not found then raise exception 'Cargo não encontrado.'; end if;
+  if not has_perm(r.server_id, 4) then raise exception 'Sem permissão para gerenciar cargos.'; end if;
+  owner := exists (select 1 from servers s where s.id = r.server_id and s.owner_id = auth.uid());
+  mytop := top_role(r.server_id, auth.uid());
+  if not owner and r.position >= mytop then raise exception 'Esse cargo está acima do seu.'; end if;
+  if not owner and ((coalesce(p_perms, r.perms) # r.perms) & ~server_perms(r.server_id)) <> 0 then
+    raise exception 'Você não pode mexer em permissões que não tem.'; end if;
+  update roles set
+    name = case when r.is_default then name else left(coalesce(p_name, name), 40) end,
+    color = case when r.is_default then null else p_color end,
+    perms = coalesce(p_perms, perms),
+    hoist = case when r.is_default then false else coalesce(p_hoist, hoist) end,
+    mentionable = coalesce(p_mentionable, mentionable)
+  where id = rid;
+end $$;
+grant execute on function public.update_role(uuid, text, text, bigint, bool, bool) to authenticated;
+
+create or replace function public.delete_role(rid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r roles; mytop int; owner boolean;
+begin
+  select * into r from roles where id = rid;
+  if not found then return; end if;
+  if r.is_default then raise exception 'O cargo @everyone não pode ser apagado.'; end if;
+  if not has_perm(r.server_id, 4) then raise exception 'Sem permissão para gerenciar cargos.'; end if;
+  owner := exists (select 1 from servers s where s.id = r.server_id and s.owner_id = auth.uid());
+  mytop := top_role(r.server_id, auth.uid());
+  if not owner and r.position >= mytop then raise exception 'Esse cargo está acima do seu.'; end if;
+  delete from roles where id = rid;
+end $$;
+grant execute on function public.delete_role(uuid) to authenticated;
+
+-- dar/tirar cargo de um membro (precisa gerenciar cargos; só cargos abaixo do seu)
+create or replace function public.set_member_role(sid uuid, uid uuid, rid uuid, give boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare r roles; mytop int; owner boolean;
+begin
+  if not has_perm(sid, 4) then raise exception 'Sem permissão para gerenciar cargos.'; end if;
+  select * into r from roles where id = rid and server_id = sid;
+  if not found then raise exception 'Cargo não encontrado.'; end if;
+  if r.is_default then raise exception 'O @everyone é automático.'; end if;
+  if not exists (select 1 from server_members where server_id = sid and user_id = uid) then raise exception 'A pessoa não está no servidor.'; end if;
+  owner := exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid());
+  mytop := top_role(sid, auth.uid());
+  if not owner and r.position >= mytop then raise exception 'Esse cargo está acima ou no seu nível.'; end if;
+  if give then
+    insert into member_roles (server_id, user_id, role_id) values (sid, uid, rid) on conflict do nothing;
+  else
+    delete from member_roles where server_id = sid and user_id = uid and role_id = rid;
+  end if;
+end $$;
+grant execute on function public.set_member_role(uuid, uuid, uuid, boolean) to authenticated;
+
+-- apelido no servidor (o seu: precisa "mudar apelido"; de outro: precisa "gerenciar apelidos" e hierarquia)
+create or replace function public.set_server_nick(sid uuid, uid uuid, nick text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if uid = auth.uid() then
+    if not has_perm(sid, 256) then raise exception 'Sem permissão para mudar apelido.'; end if;
+  else
+    if not has_perm(sid, 128) then raise exception 'Sem permissão para mudar o apelido de outros.'; end if;
+    if top_role(sid, uid) >= top_role(sid, auth.uid())
+       and not exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid())
+       then raise exception 'Essa pessoa está acima de você.'; end if;
+  end if;
+  update server_members set nickname = nullif(left(trim(nick), 32), '') where server_id = sid and user_id = uid;
+end $$;
+grant execute on function public.set_server_nick(uuid, uuid, text) to authenticated;
+
+-- expulsar (precisa "expulsar", e a pessoa precisa estar abaixo de você)
+create or replace function public.kick_member(sid uuid, uid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if uid = auth.uid() then raise exception 'Use "sair do servidor".'; end if;
+  if exists (select 1 from servers s where s.id = sid and s.owner_id = uid) then raise exception 'O dono não pode ser expulso.'; end if;
+  if not has_perm(sid, 16) then raise exception 'Sem permissão para expulsar.'; end if;
+  if top_role(sid, uid) >= top_role(sid, auth.uid())
+     and not exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid())
+     then raise exception 'Essa pessoa está acima ou no seu nível.'; end if;
+  delete from server_members where server_id = sid and user_id = uid;
+end $$;
+grant execute on function public.kick_member(uuid, uuid) to authenticated;
+
+-- banir (precisa "banir" + hierarquia); registra o banimento e remove do servidor
+create or replace function public.ban_member(sid uuid, uid uuid, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if uid = auth.uid() then raise exception 'Você não pode se banir.'; end if;
+  if exists (select 1 from servers s where s.id = sid and s.owner_id = uid) then raise exception 'O dono não pode ser banido.'; end if;
+  if not has_perm(sid, 32) then raise exception 'Sem permissão para banir.'; end if;
+  if top_role(sid, uid) >= top_role(sid, auth.uid())
+     and not exists (select 1 from servers s where s.id = sid and s.owner_id = auth.uid())
+     then raise exception 'Essa pessoa está acima ou no seu nível.'; end if;
+  insert into server_bans (server_id, user_id, by_id, reason) values (sid, uid, auth.uid(), nullif(left(trim(p_reason), 200), ''))
+    on conflict (server_id, user_id) do update set by_id = excluded.by_id, reason = excluded.reason, created_at = now();
+  delete from server_members where server_id = sid and user_id = uid;
+end $$;
+grant execute on function public.ban_member(uuid, uuid, text) to authenticated;
+
+create or replace function public.unban_member(sid uuid, uid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not has_perm(sid, 32) then raise exception 'Sem permissão.'; end if;
+  delete from server_bans where server_id = sid and user_id = uid;
+end $$;
+grant execute on function public.unban_member(uuid, uuid) to authenticated;
+
+-- canais: criar/editar/apagar agora exige "gerenciar canais"
+drop policy if exists "channels insert" on public.channels;
+create policy "channels insert" on public.channels for insert to authenticated with check (has_perm(server_id, 8));
+drop policy if exists "channels update" on public.channels;
+create policy "channels update" on public.channels for update to authenticated using (has_perm(server_id, 8)) with check (has_perm(server_id, 8));
+drop policy if exists "channels delete" on public.channels;
+create policy "channels delete" on public.channels for delete to authenticated using (has_perm(server_id, 8));
+
+-- servidor: editar nome/ícone/convite agora exige "gerenciar servidor"
+drop policy if exists "servers update" on public.servers;
+create policy "servers update" on public.servers for update to authenticated using (has_perm(id, 2)) with check (has_perm(id, 2));
+
+-- apagar mensagem dos outros: exige "gerenciar mensagens" no servidor do canal
+drop policy if exists "msg delete" on public.messages;
+create policy "msg delete" on public.messages for delete to authenticated using (
+  author_id = auth.uid()
+  or exists (select 1 from channels c where c.id = channel_id and has_perm(c.server_id, 64))
+);
+
+-- tempo real
+do $$ begin alter publication supabase_realtime add table public.roles; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.member_roles; exception when duplicate_object then null; end $$;

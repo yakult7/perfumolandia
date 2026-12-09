@@ -260,3 +260,47 @@ html.desktop-app .rc-view { top: 34px; }
 .sa-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .sa-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sa-info small { color: var(--text-2); font-size: 12px; }
+
+/* ===================== cargos e configurações do servidor ===================== */
+.srv-set .modal-body { padding-top: 6px; }
+.srv-tabs { display: flex; gap: 16px; min-height: 420px; }
+.srv-nav { flex: 0 0 180px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line); padding-right: 10px; }
+.srv-navi { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 0; background: transparent; color: var(--text-2); font: 600 14px/1 inherit; text-align: left; cursor: pointer; }
+.srv-navi:hover { background: var(--fill-2); color: var(--text); }
+.srv-navi.on { background: var(--fill); color: var(--text); }
+.srv-body { flex: 1; min-width: 0; overflow-y: auto; max-height: min(620px, 74dvh); padding-right: 4px; }
+.srv-search { height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--fill-2); color: var(--text); padding: 0 14px; width: 100%; }
+
+.rl-list { display: flex; flex-direction: column; gap: 4px; }
+.rl-item { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--fill-2); color: var(--text); font: 600 15px/1 inherit; cursor: pointer; text-align: left; }
+.rl-item:hover:not(:disabled) { background: var(--fill); }
+.rl-item:disabled { cursor: default; opacity: 0.85; }
+.rl-dot { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; }
+.row.between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rl-colors { display: flex; flex-wrap: wrap; gap: 8px; }
+.rl-swatch { width: 30px; height: 30px; border-radius: 9px; border: 2px solid transparent; cursor: pointer; display: grid; place-items: center; color: #fff; background: var(--fill-2); position: relative; }
+.rl-swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg); }
+.rl-swatch.custom { background: linear-gradient(135deg, #ff6a8a, #ffd60a, #30d158, #0a84ff, #bf5af2); overflow: hidden; }
+.rl-swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.rl-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.rl-row b { font-size: 15px; } .rl-row small { display: block; margin-top: 2px; }
+.rl-perms { display: flex; flex-direction: column; }
+.rl-perm { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.rl-perm b { font-size: 14px; } .rl-perm small { display: block; margin-top: 2px; }
+.rl-perm.danger b { color: var(--danger, #ff453a); }
+.rl-toggle { width: 44px; height: 26px; border-radius: 999px; border: 0; background: var(--fill); position: relative; cursor: pointer; flex-shrink: 0; transition: background 0.2s; }
+.rl-toggle i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+.rl-toggle.on { background: #30d158; } .rl-toggle.on i { transform: translateX(18px); }
+.rl-toggle:disabled { opacity: 0.5; cursor: default; }
+
+.mr-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.mr-row { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: var(--fill-2); }
+.mr-top { display: flex; align-items: center; gap: 10px; }
+.mr-top .grow { display: flex; flex-direction: column; min-width: 0; }
+.mr-top .grow small { display: flex; align-items: center; gap: 4px; }
+.mr-chips, .mr-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mr-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--rc); }
+.mr-chip::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--rc); }
+.mr-chip button { border: 0; background: transparent; color: var(--text-2); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; }
+.mr-add-x { border: 1px dashed var(--rc); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.mr-add-x:hover { background: var(--fill); }

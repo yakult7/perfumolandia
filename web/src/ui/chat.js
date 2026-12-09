@@ -14,6 +14,7 @@ import { imageMenu } from './imagemenu.js';
 import { openProfile } from './popover.js';
 import { userMenu, nameOf, isIgnored, isBlocked } from './usermenu.js';
 import { plateOf } from '../nameplates.js';
+import { colorOf as roleColorOf, serverNick as serverNickOf } from '../perms.js';
 import { readableColor, effectiveMode } from '../theme.js';
 
 export const QUICK = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -268,11 +269,11 @@ function TextMessage({ m, grouped, names, onReply, editing, setEditing }) {
         </div>` : null}
       <div class="msg-row">
         ${grouped ? html`<span class="msg-time-side">${new Date(m.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>`
-          : html`<button class="msg-av" onClick=${(e) => openProfile(m.authorId, e)} onContextMenu=${(e) => userMenu(e, m.authorId)}><${Avatar} id=${m.authorId} size=${36} /></button>`}
+          : html`<button class="msg-av" onClick=${(e) => openProfile(m.authorId, e)} onContextMenu=${(e) => userMenu(e, m.authorId, { serverId: sv?.id })}><${Avatar} id=${m.authorId} size=${36} /></button>`}
         <div class="msg-body">
           ${grouped ? null : html`
             <div class="msg-head">
-              <b class=${cx('msg-author', theme === 'dark' && plateOf(author) && 'np-name ' + plateOf(author))} style=${`color:${readableColor(author?.color, theme)}`} onClick=${(e) => openProfile(m.authorId, e)} onContextMenu=${(e) => userMenu(e, m.authorId)}>${nameOf(m.authorId, author?.displayName)}</b>
+              <b class=${cx('msg-author', theme === 'dark' && plateOf(author) && 'np-name ' + plateOf(author))} style=${`color:${(sv && roleColorOf(sv, m.authorId)) || readableColor(author?.color, theme)}`} onClick=${(e) => openProfile(m.authorId, e)} onContextMenu=${(e) => userMenu(e, m.authorId, { serverId: sv?.id })}>${(sv && serverNickOf(sv, m.authorId)) || nameOf(m.authorId, author?.displayName)}</b>
               <time>${timeAgo(m.createdAt)}</time>
             </div>`}
           ${editing ? html`<${EditBox} m=${m} done=${() => setEditing(null)} />`

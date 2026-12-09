@@ -52,9 +52,12 @@ export const mapMsg = (m) => ({
 const hide = (u) => (u && S.blockedBy[u.id] ? { ...u, avatar: null, bio: '', banner: null, customStatus: '', pronouns: '', accent: null, decoration: null, effect: null, frame: null, nameplate: null } : u);
 const mapRel = (r) => ({ id: r.id, from: r.from_id, to: r.to_id, status: r.status, createdAt: r.created_at ? Date.parse(r.created_at) : null });
 const mapDm = (d) => ({ id: d.id, members: [d.user_a, d.user_b] });
-const mapServer = (s, members = [], channels = []) => ({
+const mapServer = (s, members = [], channels = [], roles = [], mroles = [], nicks = []) => ({
   id: s.id, name: s.name, icon: s.icon_url, ownerId: s.owner_id, invite: s.invite, members,
   channels: channels.sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at)).map((c) => ({ id: c.id, name: c.name, type: c.type, position: c.position, created_at: c.created_at })),
+  roles: roles.map((r) => ({ id: r.id, name: r.name, color: r.color, perms: r.perms, position: r.position, hoist: r.hoist, mentionable: r.mentionable, is_default: r.is_default })),
+  memberRoles: mroles.reduce((o, m) => { (o[m.user_id] ||= []).push(m.role_id); return o; }, {}),
+  nicks: Object.fromEntries(nicks.filter((m) => m.nickname).map((m) => [m.user_id, m.nickname])),
 });
 
 // ---------- autenticação ----------
@@ -202,21 +205,25 @@ export async function start() {
 async function loadAll(uid) {
   await loadBlocks(uid);
   await loadShop(uid);
-  const [profiles, relations, servers, members, channels, dms, last, groups, gmembers] = await Promise.all([
+  const [profiles, relations, servers, members, channels, dms, last, groups, gmembers, roles, mroles] = await Promise.all([
     sb.from('profiles').select('*'),
     sb.from('relations').select('*'),
     sb.from('servers').select('*'),
-    sb.from('server_members').select('server_id,user_id'),
+    sb.from('server_members').select('server_id,user_id,nickname'),
     sb.from('channels').select('*'),
     sb.from('dms').select('*'),
     sb.rpc('last_messages'),
     sb.from('groups').select('*'),
     sb.from('group_members').select('group_id,user_id'),
+    sb.from('roles').select('*'),
+    sb.from('member_roles').select('*'),
   ].map((p) => p.then(must)));
   const users = Object.fromEntries(profiles.map((p) => [p.id, hide(mapUser(p))]));
   const svs = {};
   for (const s of servers) {
-    svs[s.id] = mapServer(s, members.filter((m) => m.server_id === s.id).map((m) => m.user_id), channels.filter((c) => c.server_id === s.id));
+    const sm = members.filter((m) => m.server_id === s.id);
+    svs[s.id] = mapServer(s, sm.map((m) => m.user_id), channels.filter((c) => c.server_id === s.id),
+      roles.filter((r) => r.server_id === s.id), mroles.filter((m) => m.server_id === s.id), sm);
   }
   set((s) => {
     s.uid = uid;
@@ -281,17 +288,19 @@ export async function setBlocked(uid, on) {
 }
 
 async function refreshServer(id) {
-  const [srv, members, channels] = await Promise.all([
+  const [srv, members, channels, roles, mroles] = await Promise.all([
     sb.from('servers').select('*').eq('id', id).maybeSingle(),
-    sb.from('server_members').select('server_id,user_id').eq('server_id', id),
+    sb.from('server_members').select('server_id,user_id,nickname').eq('server_id', id),
     sb.from('channels').select('*').eq('server_id', id),
+    sb.from('roles').select('*').eq('server_id', id),
+    sb.from('member_roles').select('*').eq('server_id', id),
   ]);
   if (!srv.data) {
     set((s) => { const n = { ...s.servers }; delete n[id]; s.servers = n; });
     if (S.view.serverId === id) go(null);
     return;
   }
-  set((s) => { s.servers = { ...s.servers, [id]: mapServer(srv.data, (members.data || []).map((m) => m.user_id), channels.data || []) }; });
+  set((s) => { s.servers = { ...s.servers, [id]: mapServer(srv.data, (members.data || []).map((m) => m.user_id), channels.data || [], roles.data || [], mroles.data || [], members.data || []) }; });
 }
 
 export async function refreshGroup(id) {
@@ -389,6 +398,14 @@ function makeDb(uid) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'channels' }, ({ new: n, old, eventType }) => {
       const sid = eventType === 'DELETE' ? Object.values(S.servers).find((sv) => sv.channels.some((c) => c.id === old.id))?.id : n.server_id;
       if (sid) refreshServer(sid);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'roles' }, ({ new: n, old, eventType }) => {
+      const sid = (eventType === 'DELETE' ? old : n)?.server_id;
+      if (sid && S.servers[sid]) refreshServer(sid);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'member_roles' }, ({ new: n, old, eventType }) => {
+      const sid = (eventType === 'DELETE' ? old : n)?.server_id;
+      if (sid && S.servers[sid]) refreshServer(sid);
     })
     .subscribe((st) => {
       if (st === 'SUBSCRIBED' && S.ready) loadAll(uid).catch(() => {}); // reconectou: recarrega
@@ -848,8 +865,40 @@ export async function leaveServer(id) {
   set((s) => { const x = { ...s.servers }; delete x[id]; s.servers = x; });
 }
 export async function kickMember(serverId, userId) {
-  must(await sb.from('server_members').delete().eq('server_id', serverId).eq('user_id', userId));
+  must(await sb.rpc('kick_member', { sid: serverId, uid: userId }));
   await refreshServer(serverId);
+}
+// ---------- cargos e moderação ----------
+export async function createRole(sid, { name = 'Novo cargo', color = null, perms = 0, hoist = false, mentionable = false } = {}) {
+  must(await sb.rpc('create_role', { sid, p_name: name, p_color: color, p_perms: String(perms), p_hoist: hoist, p_mentionable: mentionable }));
+  await refreshServer(sid);
+}
+export async function updateRole(sid, rid, { name, color, perms, hoist, mentionable }) {
+  must(await sb.rpc('update_role', { rid, p_name: name ?? null, p_color: color ?? null, p_perms: perms == null ? null : String(perms), p_hoist: hoist ?? null, p_mentionable: mentionable ?? null }));
+  await refreshServer(sid);
+}
+export async function deleteRole(sid, rid) {
+  must(await sb.rpc('delete_role', { rid }));
+  await refreshServer(sid);
+}
+export async function setMemberRole(sid, uid, rid, give) {
+  must(await sb.rpc('set_member_role', { sid, uid, rid, give }));
+  await refreshServer(sid);
+}
+export async function setServerNick(sid, uid, nick) {
+  must(await sb.rpc('set_server_nick', { sid, uid, nick: nick || '' }));
+  await refreshServer(sid);
+}
+export async function banMember(sid, uid, reason = '') {
+  must(await sb.rpc('ban_member', { sid, uid, p_reason: reason }));
+  await refreshServer(sid);
+}
+export async function unbanMember(sid, uid) {
+  must(await sb.rpc('unban_member', { sid, uid }));
+}
+export async function loadBans(sid) {
+  const { data } = await sb.from('server_bans').select('user_id,reason,created_at,by_id').eq('server_id', sid);
+  return data || [];
 }
 const chanName = (name, type) => (type === 'text'
   ? name.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '')

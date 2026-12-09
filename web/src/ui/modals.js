@@ -15,6 +15,7 @@ import { pushSupported, pushPermission, enablePush } from '../push.js';
 import { SearchModal } from './search.js';
 import { FullProfile } from './fullprofile.js';
 import { ShopAdmin } from './shopadmin.js';
+import { ServerSettings } from './roles.js';
 
 export function Modals() {
   const m = useS((s) => s.ui.modal);
@@ -192,38 +193,6 @@ function Invite({ id }) {
       <div class="row">
         <button class="gbtn" onClick=${() => copy(msg)}><${Icon} n="copy" s=${16} /> Copiar mensagem pronta</button>
         ${navigator.share ? html`<button class="gbtn" onClick=${() => navigator.share({ text: msg }).catch(() => {})}><${Icon} n="share" s=${16} /> Compartilhar</button>` : null}
-      </div>
-    <//>`;
-}
-
-function ServerSettings({ id }) {
-  const sv = useS((s) => s.servers[id]);
-  const [name, setName] = useState(sv?.name || '');
-  if (!sv) return null;
-  const setIcon = async () => {
-    const f = await pickFile();
-    if (!f) return;
-    const [a] = await run(api.uploadFiles([await shrinkImage(f, 256)]));
-    await safe(api.updateServer(id, { icon: a.url }), 'Ícone atualizado.');
-  };
-  return html`
-    <${Modal} title="Configurações do servidor">
-      <div class="row center">
-        <button class="icon-pick" onClick=${setIcon}>${sv.icon ? html`<img src=${sv.icon} alt="" />` : html`<${Icon} n="image" s=${26} /><small>Ícone</small>`}</button>
-        <div class="grow stack">
-          <${Field} label="Nome"><input value=${name} maxlength="48" onInput=${(e) => setName(e.target.value)} /><//>
-          <button class="gbtn primary" disabled=${!name.trim() || name === sv.name} onClick=${() => safe(api.updateServer(id, { name }), 'Salvo.')}>Salvar nome</button>
-        </div>
-      </div>
-      <${Field} label="Convite atual"><div class="code-box"><b>${sv.invite}</b>
-        <button class="gbtn sm" onClick=${() => safe(api.updateServer(id, { resetInvite: true }), 'Novo convite gerado.')}>Gerar novo</button></div><//>
-      <div class="field"><span class="field-label">Membros (${sv.members.length})</span>
-        <div class="mem-list">
-          ${sv.members.map((uid) => html`
-            <div class="mem-row" key=${uid}><${Avatar} id=${uid} size=${30} status /><span class="grow">${S.users[uid]?.displayName}</span>
-              ${uid !== sv.ownerId ? html`<button class="gbtn sm danger" onClick=${() => safe(api.kickMember(id, uid), 'Removido.')}>Remover</button>` : html`<small class="muted">Dono</small>`}
-            </div>`)}
-        </div>
       </div>
     <//>`;
 }
